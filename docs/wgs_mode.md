@@ -131,6 +131,65 @@ GRCh38 reference whose contig names match the interval lists.
 
 ## Validation
 
+### End-to-end run: HCC1395 WGS
+
+Public data: the SEQC2 HCC1395 / HCC1395BL WGS replicate `WGS_FD_T_1` /
+`WGS_FD_N_1` (550 M and 570 M read pairs, about 53x). The reference run is a
+full `immuno` run on the Griffith lab's HCC1395 exome with the same RNA,
+intervals (xGen Lockdown v1), references, pVACtools 6.0.5 settings and bundle
+(v1.5.1 with SSD disks and on-demand long tasks). Only the DNA assay and
+`wgs_mode` differ. Both ran on Cromwell 88 with GCP Batch, with call caching off.
+
+| | Exome | WGS, `wgs_mode` |
+|---|---|---|
+| Wallclock | 42.4 h | 52.8 h |
+| vCPU-hours | 907 | 1,069 |
+| Billed cost | $52.23 | $56.07 |
+| Aligned BAM per sample, before and after `restrictToRegions` | n/a | 122 GB → 8.1 GB (tumor), 126 GB → 8.1 GB (normal) |
+| `restrictToRegions` per sample | n/a | 1.8–1.9 h |
+| `sequenceAlignAndTag` (task-h) | 2.0 | 11.7 |
+| `markDuplicatesAndSort` / BQSR (task-h) | 2.5 / 11.9 | 0.8 / 6.3 |
+| `germlineExome` span | 6.1 h | 2.7 h (reuses the somatic normal) |
+| `generateFdaMetrics` span | 8.5 h | 19.8 h |
+
+The critical path in both runs is the RNA branch (33 h), then the FDA
+metrics. The FDA unaligned-read statistics (`unalignedSeqFdaStats`, `fastqc`)
+read the complete input FASTQs, 154 GB for this WGS pair. They account for
+the whole wallclock difference. The added alignment work in `somaticExome`
+finishes about 20 h before the RNA branch.
+
+Results against the SEQC2 v1.2.1 somatic truth set. The comparison is
+restricted to high-confidence regions within xGen targets ± 100 bp (69.3 Mb;
+960 SNVs, 37 indels) and uses PASS calls only:
+
+| | SNV recall | SNV precision | Indel recall | Indel precision |
+|---|---|---|---|---|
+| Exome | 0.624 | 0.834 | 0.486 | 0.450 |
+| WGS, `wgs_mode` | 0.708 | 0.999 | 0.378 | 0.483 |
+
+The comparison favors the WGS run. SEQC2 derived the truth set partly from
+`WGS_FD_T_1` itself, and the exome comes from a different HCC1395 culture.
+What the result does show is that `wgs_mode` loses no detectable SNV
+sensitivity inside the targets. The indel counts are too small to rank the
+two runs.
+
+- **HLA class I:** the consensus is identical in both runs (A\*29:02 hom,
+  B\*45:01/B\*82:02, C\*06:02 hom).
+- **HLA class II:** the consensus differs. WGS calls DQA1\*03:01/03:03 and
+  DRB1\*04:03 hom; the exome calls DQA1\*03:03 hom and DRB1\*04:05 hom. The
+  region BED contains the whole MHC and all 525 HLA contigs, so the filter
+  dropped no HLA reads. The capture exome has more HLA evidence: OptiType used
+  1,748 reads in the exome normal against 449 in the WGS normal, and 10,006
+  exome reads map to HLA contigs against 4,888 in WGS. Treat class II calls
+  from WGS at this depth with caution.
+- **pVACseq MHC class I:** 17 of the exome's 20 `Pass`-tier candidates are
+  also `Pass` in WGS, with the same peptide and allele. A further one is in
+  the SEQC2 truth set and is called in WGS, but tiered `Subclonal`. The
+  remaining two are absent from the SEQC2 truth set and from its all-caller
+  superset.
+
+### Filter unit checks
+
 Both approaches were checked on a 30x WGS normal slice: a chr17 window, part
 of the MHC and 20,000 unplaced unmapped reads, 275,413 complete pairs in all.
 With the xGen bait and target lists:
