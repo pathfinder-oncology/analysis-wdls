@@ -21,7 +21,7 @@ workflow germlineExome {
     File reference_0123
     Array[SequenceData] sequence
     TrimmingOptions? trimming
-    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
     # Existing alignment and QC of `sequence`; when set, alignment is skipped (set all four)
     File? aligned_bam
     File? aligned_bam_bai

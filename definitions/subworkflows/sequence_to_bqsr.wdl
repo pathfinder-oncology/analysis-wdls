@@ -2,7 +2,6 @@ version 1.0
 
 import "../types.wdl"  # !UnusedImport
 import "../tools/sequence_align_and_tag.wdl" as saat
-import "../tools/restrict_to_regions.wdl" as rtr
 import "../tools/merge_bams.wdl" as mb
 import "../tools/mark_duplicates_and_sort.wdl" as mdas
 import "../tools/index_bam.wdl" as ib
@@ -29,7 +28,7 @@ workflow sequenceToBqsr {
 
     String final_name = "final"
 
-    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
   }
 
   scatter(seq_data in unaligned) {
@@ -43,22 +42,14 @@ workflow sequenceToBqsr {
       reference_ann=reference_ann,
       reference_bwt=reference_bwt,
       reference_pac=reference_pac,
-      reference_0123=reference_0123
+      reference_0123=reference_0123,
+      restrict_to_bed=restrict_to_bed
     }
-
-    if (defined(restrict_to_bed)) {
-      call rtr.restrictToRegions {
-        input:
-        bam=sequenceAlignAndTag.aligned_bam,
-        regions_bed=select_first([restrict_to_bed])
-      }
-    }
-    File aligned_bam = select_first([restrictToRegions.restricted_bam, sequenceAlignAndTag.aligned_bam])
   }
 
   call mb.mergeBams {
     input:
-    bams=aligned_bam,
+    bams=sequenceAlignAndTag.aligned_bam,
     name=final_name
   }
 

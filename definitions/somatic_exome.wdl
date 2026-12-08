@@ -34,7 +34,7 @@ workflow somaticExome {
     String normal_sample_name
     Array[SequenceData] normal_sequence
     TrimmingOptions? trimming
-    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
     String cnvkit_method = "hybrid"  # enum [hybrid, amplicon, wgs]
     Boolean output_normal_bam = false  # immuno wgs_mode reuses it for germline calling
 

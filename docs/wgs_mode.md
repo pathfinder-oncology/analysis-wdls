@@ -22,7 +22,7 @@ SAMFormatException: SAM validation error: ERROR::MATE_NOT_FOUND:Found 7474 unpai
 The fix is to select whole read templates (all records sharing a read name)
 instead of individual records.
 
-## Option 1: `wgs_mode` in the workflow
+## How `wgs_mode` works
 
 Set `immuno.wgs_mode: true`. The workflow then:
 
@@ -30,19 +30,18 @@ Set `immuno.wgs_mode: true`. The workflow then:
    `bait_intervals` and `target_intervals`, each padded by
    `wgs_region_padding` (default 250 bp), plus the MHC
    (chr6:29836259-33148325) and every HLA / chr6 alt contig in the reference;
-2. aligns each read group as usual, then keeps every template that has any
-   alignment record (primary, supplementary or secondary) in those regions,
-   plus every unmapped read and its mate
-   (`tools/restrict_to_regions.wdl`). The aligner output is grouped by read
-   name, so the step streams it three times: to collect the names of
-   in-region templates (`-L`), to collect the names of unmapped reads
-   (`-f 4`), and to keep every record with those names (`-N`). It needs no
-   sort or index, and it preserves the input order;
+2. filters during alignment. `sequenceAlignAndTag` already pipes
+   `bwa-mem2 mem | samblaster | samtools view -b`; with `restrict_to_bed` set,
+   a short Perl filter runs between `samblaster` and `samtools`. The aligner
+   writes each template's records together, so the filter reads one template
+   at a time and keeps it whole if any of its records (primary,
+   supplementary or secondary) overlaps a region, or if any is unmapped.
+   Nothing extra is read or written: the full-genome BAM never exists;
 3. continues unchanged: merge, duplicate marking, BQSR, calling, HLA typing.
 
-The step applies to the tumor and normal alignments in `somaticExome`. FASTQ
-and BAM inputs are handled the same way. Alignment still runs on the full
-genome; every step after it sees exome-sized data.
+The filter applies to the tumor and normal alignments in `somaticExome`.
+FASTQ and BAM inputs are handled the same way. Without `restrict_to_bed`, the
+filter step passes the aligner output through unchanged.
 
 `wgs_mode` also changes two calls:
 
@@ -81,58 +80,18 @@ genome; every step after it sees exome-sized data.
   capture library.
 - CNVkit uses target bins only (see above). Its copy-number calls have not
   yet been compared against a hybrid-mode exome run of the same patient.
-- `wgs_mode` keeps a template if any of its records lies in the regions,
-  including when the only in-region record is supplementary or secondary, as
-  an exome library would contain the captured fragment. (`sequenceAlignAndTag`
-  runs `bwa-mem2 mem` without `-a`, so it writes no secondary records.) The
-  prefilter script `scripts/wgs_target_prefilter.sh` (option 2) leaves such
-  templates out: it fetches primary records only (`-F 0x900`), and their
-  primary records lie outside the regions.
-- `wgs_mode` keeps every unmapped read and its mate. The prefilter script keeps
-  unplaced unmapped pairs (the index's `*` bin) only: an unmapped read whose
-  mate maps outside the regions is placed at that mate's position, and reaching
-  it would mean reading the whole file.
+- A template is kept if any of its records lies in the regions, including
+  when the only in-region record is supplementary or secondary, as an exome
+  library would contain the captured fragment. (`sequenceAlignAndTag` runs
+  `bwa-mem2 mem` without `-a`, so it writes no secondary records.)
 
 ### Costs that remain
 
 - Alignment runs on the full genome, once for the tumor and once for the
   normal.
-- `restrictToRegions` localizes each lane's full aligned BAM and reads it
-  three times: the `-L` name pass, the `-f 4` name pass, and the `-N` pass.
-
-## Option 2: `scripts/wgs_target_prefilter.sh` before the workflow
-
-If the genome is already aligned (a vendor BAM/CRAM), run the prefilter before
-`immuno` to skip full-genome alignment:
-
-```bash
-scripts/wgs_target_prefilter.sh \
-  -i tumor_wgs.bam \
-  -L IDT_xGen_Lockdown_Exome_v1.baits.plusEnsemblCDS.2.interval_list \
-  -L IDT_xGen_Lockdown_Exome_v1.targets.plusEnsemblCDS.2.interval_list \
-  -o out/tumor -@ 8
-```
-
-For each read group the script writes complete R1/R2 FASTQs, plus
-`out/tumor.sequences.yaml`, which holds ready-to-paste `tumor_sequence`
-entries with the original `@RG` lines. It uses `samtools view
---fetch-pairs`, so it needs a coordinate-sorted, indexed input (tested on
-samtools 1.16.1, the workflow's `mgibio/samtools-cwl:1.16.1` image, and 1.21).
-It exits non-zero if:
-
-- an interval file yields no tab-delimited intervals, or names a contig
-  missing from the input header;
-- `--hla-region` is not `CHROM:START-END`;
-- R1 and R2 disagree, or a record appears twice;
-- any record carries a read group not listed in the header;
-- singletons exceed `--max-singleton-fraction`.
-
-`wgsRegionsBed` applies the same interval and `hla_region` checks.
-Because mate fetching makes random reads, run it against a local copy of the
-BAM. Run against `gs://` URLs, it was impractically slow.
-
-The FASTQs are realigned by `immuno`, so the source alignment can use any
-GRCh38 reference whose contig names match the interval lists.
+- The filter adds one Perl process to the alignment pipe. It processes about
+  177,000 records/s on one core of an N1 machine (Intel Xeon @ 2.30 GHz),
+  against about 53,000 records/s produced by `bwa-mem2` on 24 threads.
 
 ## Validation
 
@@ -145,13 +104,18 @@ intervals (xGen Lockdown v1), references, pVACtools 6.0.5 settings and bundle
 (v1.5.1 with SSD disks and on-demand long tasks). Only the DNA assay and
 `wgs_mode` differ. Both ran on Cromwell 88 with GCP Batch, with call caching off.
 
+These numbers come from the first implementation, in which a separate task
+filtered the finished alignment with `samtools view -L` / `-N`. The in-pipe
+filter keeps the identical records (see the filter checks below); a rerun
+with it is pending.
+
 | | Exome | WGS, `wgs_mode` |
 |---|---|---|
 | Wallclock | 42.4 h | 52.8 h |
 | vCPU-hours | 907 | 1,069 |
 | Billed cost | $52.23 | $56.07 |
-| Aligned BAM per sample, before and after `restrictToRegions` | n/a | 122 GB → 8.1 GB (tumor), 126 GB → 8.1 GB (normal) |
-| `restrictToRegions` per sample | n/a | 1.8–1.9 h |
+| Aligned BAM per sample, before and after filtering | n/a | 122 GB → 8.1 GB (tumor), 126 GB → 8.1 GB (normal) |
+| Separate filter task per sample (removed by the in-pipe filter) | n/a | 1.8–1.9 h |
 | `sequenceAlignAndTag`, task-hours summed over all calls | 2.0 | 11.7 |
 | `markDuplicatesAndSort` / BQSR, task-hours summed over all calls | 2.5 / 11.9 | 0.8 / 6.3 |
 | `germlineExome` span | 6.1 h | 2.7 h (reuses the somatic normal) |
@@ -187,37 +151,45 @@ two runs.
   region BED contains the whole MHC and all 525 HLA contigs, so the filter
   kept every read aligned there and every unmapped read. A pair whose reads
   both aligned elsewhere, for example to a paralog, was dropped; read counts
-  in the unfiltered and filtered BAMs were not compared. The capture exome has more HLA evidence: OptiType used
-  1,748 reads in the exome normal against 449 in the WGS normal, and 10,006
-  exome reads map to HLA contigs against 4,888 in WGS. Treat class II calls
-  from WGS at this depth with caution.
+  in the unfiltered and filtered BAMs were not compared. The capture exome
+  has more HLA evidence: OptiType used 1,748 reads in the exome normal against
+  449 in the WGS normal, and 10,006 exome reads map to HLA contigs against
+  4,888 in WGS. Treat class II calls from WGS at this depth with caution.
 - **pVACseq MHC class I:** 17 of the exome's 20 `Pass`-tier candidates are
   also `Pass` in WGS, with the same peptide and allele. A further one is in
   the SEQC2 truth set and is called in WGS, but tiered `Subclonal`. The
   remaining two are absent from the SEQC2 truth set and from its all-caller
   superset.
 
-### Filter unit checks
+### Filter checks
 
-Both approaches were checked on a 30x WGS normal slice: a chr17 window, part
-of the MHC and 20,000 unplaced unmapped reads, 275,413 complete pairs in all.
-With the xGen bait and target lists:
+Test data: a 30x WGS normal slice (a chr17 window, part of the MHC and 20,000
+unplaced unmapped reads; 275,413 complete pairs, 550,941 records), grouped by
+read name as the aligner writes it, with the xGen bait and target lists.
 
 | Check | Result |
 |---|---|
-| Templates kept by the script | 127,810 |
-| Templates kept by `restrictToRegions` | 127,815: the script's 127,810 plus 5 unmapped reads whose mates map outside the regions |
-| Unmapped reads (`-f 4`) kept by `restrictToRegions` | 40,007 of 40,007 |
-| Templates with a primary record in the regions that were missing | 0 |
-| Script templates explained by neither the regions nor the unplaced bin | 0 |
-| Incomplete pairs in either output | 0 |
-| R1/R2 read names, line by line (script) | identical |
-| Read-name grouping and order (`restrictToRegions`) | preserved |
-| Picard `SamToFastq` (strict) on the `restrictToRegions` output | succeeds |
+| Records kept by the in-pipe filter | 255,718 (127,815 templates) |
+| Same records as `samtools view -L` (names) plus `-f 4` (names), then `-N` | identical record stream, same order |
+| Same records as an independent pysam implementation | identical |
+| Incomplete pairs in the output | 0 |
+| Task command run in `mgibio/alignment_helper-cwl:2.2.1` (real `samblaster`, `samtools`) with `restrict_to_bed` set | 255,718 records |
+| Same command with `restrict_to_bed` unset | all 550,941 records pass through |
 | Picard `SamToFastq` on the naive `samtools view -L` output | fails, 7,474 unpaired mates |
-| Contig-name mismatch, space-delimited BED, malformed HLA region | each fails with a message (script and `wgsRegionsBed`) |
+| Contig-name mismatch, space-delimited BED, malformed HLA region, padding below the calling padding | `wgsRegionsBed` fails with a message |
 
-The test data holds no secondary alignments and no template whose only
-in-region record is supplementary, so those two paths are not exercised.
+Synthetic templates, each decided the same way by the Perl filter, the pysam
+implementation and the `samtools` reference:
+
+| Template | Decision |
+|---|---|
+| Primaries off target, supplementary in a region | kept |
+| Primaries off target, secondary in a region | kept |
+| Both mates off target, no other records | dropped |
+| Unmapped read whose mate maps off target | kept |
+| Alignment that reaches a region only through a deletion (`50M1000D50M`) | kept |
+| Alignment ending exactly where a region starts | dropped |
+| Alignment starting on a region's last base | kept |
+| Fully unmapped pair | kept |
 
 The padded region set covers 185 Mb, 5.75% of the reference.
