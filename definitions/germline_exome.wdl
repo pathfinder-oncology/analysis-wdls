@@ -22,9 +22,7 @@ workflow germlineExome {
     Array[SequenceData] sequence
     TrimmingOptions? trimming
     File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
-    # An alignment of `sequence` already made with the same inputs (immuno
-    # wgs_mode passes somaticExome's normal). When set, alignment and QC are
-    # skipped and these are used instead; set all four together.
+    # Existing alignment and QC of `sequence`; when set, alignment is skipped (set all four)
     File? aligned_bam
     File? aligned_bam_bai
     File? aligned_mark_duplicates_metrics

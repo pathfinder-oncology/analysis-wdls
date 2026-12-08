@@ -153,12 +153,7 @@ workflow immuno {
     Array[File] bqsr_known_sites_tbi
     File bait_intervals
     File target_intervals
-    # WGS mode: tumor/normal DNA is whole-genome. After alignment, keep only
-    # read templates with a primary or supplementary alignment within wgs_region_padding of the
-    # bait or target intervals, in the MHC or on HLA/chr6 alt contigs, plus
-    # every unmapped read and its mate; everything downstream then sees
-    # exome-sized BAMs. Germline calling reuses somaticExome's normal, and
-    # CNVkit runs targets-only (amplicon). See docs/wgs_mode.md.
+    # Whole-genome tumor/normal DNA: restrict alignments to the exome regions; see docs/wgs_mode.md
     Boolean wgs_mode = false
     Int wgs_region_padding = 250
     Int target_interval_padding = 100
@@ -389,7 +384,6 @@ workflow immuno {
     reference_0123=reference_0123,
     tumor_sequence=tumor_sequence,
     restrict_to_bed=wgsRegionsBed.regions_bed,
-    # Filtered WGS has no reads in CNVkit's hybrid-mode antitarget bins.
     cnvkit_method=if wgs_mode then "amplicon" else "hybrid",
     output_normal_bam=wgs_mode,
     tumor_name=tumor_name,
@@ -449,9 +443,7 @@ workflow immuno {
     max_var_mm_qualsum=max_var_mm_qualsum
   }
 
-  # In wgs_mode, germline calling reuses the normal alignment from
-  # somaticExome (same sequenceToBqsr and qcExome inputs) instead of
-  # aligning the whole genome a second time.
+  # wgs_mode: reuse somaticExome's normal alignment rather than aligning the genome twice
   if (wgs_mode) {
     File wgs_normal_bam = select_first([somaticExome.normal_bam])
     File wgs_normal_bam_bai = select_first([somaticExome.normal_bam_bai])
