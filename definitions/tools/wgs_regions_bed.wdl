@@ -1,18 +1,13 @@
 version 1.0
 
-# Builds the region BED that restrictToRegions keeps when exome-design
-# workflows run on whole-genome data: the union of the given interval lists,
-# each interval padded, plus the MHC region and every HLA / chr6 alt contig in
-# the reference. The HLA typers (OptiType, HLA-HD, PHLAT) read those contigs
-# and chr6:29836259-33148325 from the alignments, so they must be kept.
+# Padded union of interval_lists, plus the MHC and every HLA / chr6 alt contig,
+# which the HLA typers read. See docs/wgs_mode.md.
 task wgsRegionsBed {
   input {
     Array[File] interval_lists  # Picard interval_list (1-based) or BED (0-based)
     File reference_dict
     Int padding = 250
-    # The calling workflows pad targets by this much; a smaller padding here
-    # would drop reads inside the calling window.
-    Int min_padding = 0
+    Int min_padding = 0  # the callers' target padding; padding must cover it
     String hla_region = "chr6:29836259-33148325"
     String hla_contig_regex = "HLA|HSCHR6_MHC|^chr6_.*_alt$"
   }
@@ -44,7 +39,6 @@ task wgsRegionsBed {
       else
         awk -F'\t' '!/^(#|track|browser)/ && NF>=3 {print $1"\t"$2"\t"$3}' "$f" >> raw.bed
       fi
-      # A gzipped or space-delimited file parses to nothing; fail, not skip.
       [[ $(wc -l < raw.bed) -gt $before ]] || { echo "no tab-delimited intervals in $f" >&2; exit 1; }
     done
 
@@ -55,8 +49,7 @@ task wgsRegionsBed {
     printf '%s\t%s\t%s\n' "$hla_chrom" "$(( ${hla_range%-*} - 1 ))" "${hla_range#*-}" >> raw.bed
 
     : > missing.txt
-    # The regex reaches awk through a file and the environment: awk -v would
-    # rewrite backslash escapes, and a quote in it would break this command.
+    # Via file and ENVIRON: awk -v rewrites backslashes; a quote would break the shell.
     HLA_CONTIG_REGEX="$(head -n 1 "~{hla_contig_regex_file}")" awk -F'\t' -v OFS='\t' -v pad=~{padding} '
       BEGIN { re = ENVIRON["HLA_CONTIG_REGEX"] }
       FNR==NR { len[$1]=$2; ord[$1]=FNR; if ($1 ~ re) print FNR, $1, 0, $2; next }
@@ -75,8 +68,7 @@ task wgsRegionsBed {
           END { if (c!="") print c, s, e }
         ' > regions.bed
 
-    # A contig-name mismatch ("1" vs "chr1") would drop the whole exome while
-    # the MHC/HLA lines keep regions.bed non-empty, so fail instead.
+    # A "1" vs "chr1" mismatch would drop the exome but leave MHC/HLA lines.
     if [[ -s missing.txt ]]; then
       echo "intervals on contigs absent from reference_dict (contig, count):" >&2
       sort missing.txt >&2

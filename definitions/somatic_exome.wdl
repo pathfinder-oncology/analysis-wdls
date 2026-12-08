@@ -36,9 +36,7 @@ workflow somaticExome {
     TrimmingOptions? trimming
     File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
     String cnvkit_method = "hybrid"  # enum [hybrid, amplicon, wgs]
-    # Also output the normal BAM (immuno wgs_mode reuses it for germline
-    # calling). Off by default so standalone runs do not publish it.
-    Boolean output_normal_bam = false
+    Boolean output_normal_bam = false  # immuno wgs_mode reuses it for germline calling
 
     Array[File] bqsr_known_sites
     Array[File] bqsr_known_sites_tbi

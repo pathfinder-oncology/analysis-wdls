@@ -29,9 +29,7 @@ workflow sequenceToBqsr {
 
     String final_name = "final"
 
-    # WGS mode: keep only read templates with an alignment (primary or supplementary) in these
-    # regions (see tools/restrict_to_regions.wdl). Unset = no filtering.
-    File? restrict_to_bed
+    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
   }
 
   scatter(seq_data in unaligned) {

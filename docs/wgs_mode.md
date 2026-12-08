@@ -30,12 +30,14 @@ Set `immuno.wgs_mode: true`. The workflow then:
    `bait_intervals` and `target_intervals`, each padded by
    `wgs_region_padding` (default 250 bp), plus the MHC
    (chr6:29836259-33148325) and every HLA / chr6 alt contig in the reference;
-2. aligns each read group as usual, then keeps every template that has a
-   primary or supplementary alignment in those regions, plus every unmapped read and its mate
+2. aligns each read group as usual, then keeps every template that has any
+   alignment record (primary, supplementary or secondary) in those regions,
+   plus every unmapped read and its mate
    (`tools/restrict_to_regions.wdl`). The aligner output is grouped by read
-   name, so the step reads it twice by streaming: once to collect read names
-   with `-L`, then once to keep those names with `-N`. It needs no sort or
-   index, and it preserves the input order;
+   name, so the step streams it three times: to collect the names of
+   in-region templates (`-L`), to collect the names of unmapped reads
+   (`-f 4`), and to keep every record with those names (`-N`). It needs no
+   sort or index, and it preserves the input order;
 3. continues unchanged: merge, duplicate marking, BQSR, calling, HLA typing.
 
 The step applies to the tumor and normal alignments in `somaticExome`. FASTQ
@@ -79,14 +81,17 @@ genome; every step after it sees exome-sized data.
   capture library.
 - CNVkit uses target bins only (see above). Its copy-number calls have not
   yet been compared against a hybrid-mode exome run of the same patient.
-- A template whose only in-region record is a secondary alignment is dropped.
-  `wgs_mode` keeps templates with a supplementary alignment in the regions.
-  The prefilter script (option 2) leaves them out: it fetches primary records
-  only (`-F 0x900`), and their primary records lie outside the regions.
-- `wgs_mode` keeps every unmapped read and its mate. The script keeps unplaced
-  unmapped pairs (the index's `*` bin) only: an unmapped read whose mate maps
-  outside the regions is placed at that mate's position, and reaching it would
-  mean reading the whole file.
+- `wgs_mode` keeps a template if any of its records lies in the regions,
+  including when the only in-region record is supplementary or secondary, as
+  an exome library would contain the captured fragment. (`sequenceAlignAndTag`
+  runs `bwa-mem2 mem` without `-a`, so it writes no secondary records.) The
+  prefilter script `scripts/wgs_target_prefilter.sh` (option 2) leaves such
+  templates out: it fetches primary records only (`-F 0x900`), and their
+  primary records lie outside the regions.
+- `wgs_mode` keeps every unmapped read and its mate. The prefilter script keeps
+  unplaced unmapped pairs (the index's `*` bin) only: an unmapped read whose
+  mate maps outside the regions is placed at that mate's position, and reaching
+  it would mean reading the whole file.
 
 ### Costs that remain
 
@@ -147,8 +152,8 @@ intervals (xGen Lockdown v1), references, pVACtools 6.0.5 settings and bundle
 | Billed cost | $52.23 | $56.07 |
 | Aligned BAM per sample, before and after `restrictToRegions` | n/a | 122 GB → 8.1 GB (tumor), 126 GB → 8.1 GB (normal) |
 | `restrictToRegions` per sample | n/a | 1.8–1.9 h |
-| `sequenceAlignAndTag` (task-h) | 2.0 | 11.7 |
-| `markDuplicatesAndSort` / BQSR (task-h) | 2.5 / 11.9 | 0.8 / 6.3 |
+| `sequenceAlignAndTag`, task-hours summed over all calls | 2.0 | 11.7 |
+| `markDuplicatesAndSort` / BQSR, task-hours summed over all calls | 2.5 / 11.9 | 0.8 / 6.3 |
 | `germlineExome` span | 6.1 h | 2.7 h (reuses the somatic normal) |
 | `generateFdaMetrics` span | 8.5 h | 19.8 h |
 
@@ -162,10 +167,12 @@ Results against the SEQC2 v1.2.1 somatic truth set. The comparison is
 restricted to high-confidence regions within xGen targets ± 100 bp (69.3 Mb;
 960 SNVs, 37 indels) and uses PASS calls only:
 
-| | SNV recall | SNV precision | Indel recall | Indel precision |
-|---|---|---|---|---|
-| Exome | 0.624 | 0.834 | 0.486 | 0.450 |
-| WGS, `wgs_mode` | 0.708 | 0.999 | 0.378 | 0.483 |
+| Run | Type | Truth n | Calls n | TP | FP | FN | Recall | Precision | F1 |
+|---|---|---|---|---|---|---|---|---|---|
+| Exome | SNV | 960 | 718 | 599 | 119 | 361 | 0.624 | 0.834 | 0.714 |
+| WGS, `wgs_mode` | SNV | 960 | 681 | 680 | 1 | 280 | 0.708 | 0.999 | 0.829 |
+| Exome | Indel | 37 | 40 | 18 | 22 | 19 | 0.486 | 0.450 | 0.468 |
+| WGS, `wgs_mode` | Indel | 37 | 29 | 14 | 15 | 23 | 0.378 | 0.483 | 0.424 |
 
 The comparison favors the WGS run. SEQC2 derived the truth set partly from
 `WGS_FD_T_1` itself, and the exome comes from a different HCC1395 culture.
@@ -178,7 +185,9 @@ two runs.
 - **HLA class II:** the consensus differs. WGS calls DQA1\*03:01/03:03 and
   DRB1\*04:03 hom; the exome calls DQA1\*03:03 hom and DRB1\*04:05 hom. The
   region BED contains the whole MHC and all 525 HLA contigs, so the filter
-  dropped no HLA reads. The capture exome has more HLA evidence: OptiType used
+  kept every read aligned there and every unmapped read. A pair whose reads
+  both aligned elsewhere, for example to a paralog, was dropped; read counts
+  in the unfiltered and filtered BAMs were not compared. The capture exome has more HLA evidence: OptiType used
   1,748 reads in the exome normal against 449 in the WGS normal, and 10,006
   exome reads map to HLA contigs against 4,888 in WGS. Treat class II calls
   from WGS at this depth with caution.
