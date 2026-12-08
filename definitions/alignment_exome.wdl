@@ -17,7 +17,7 @@ workflow alignmentExome {
     File reference_0123
     Array[SequenceData] sequence
     TrimmingOptions? trimming
-    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
     Array[File] bqsr_known_sites
     Array[File] bqsr_known_sites_tbi
     String? final_name

@@ -44,7 +44,7 @@ workflow germlineExomeHlaTyping {
     String? optitype_name
     Float germline_filter_gnomAD_maximum_population_allele_frequency
     String? coding_filter
-    File? restrict_to_bed  # WGS mode, see tools/restrict_to_regions.wdl
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
     File? aligned_bam  # see germline_exome.wdl
     File? aligned_bam_bai
     File? aligned_mark_duplicates_metrics
