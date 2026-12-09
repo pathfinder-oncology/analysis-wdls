@@ -78,8 +78,11 @@ filter step passes the aligner output through unchanged.
   aligned metrics describe the filtered alignments.
 - Coverage around the targets is flat, without the bait-shaped falloff of a
   capture library.
-- CNVkit uses target bins only (see above). Its copy-number calls have not
-  yet been compared against a hybrid-mode exome run of the same patient.
+- CNVkit uses target bins only (see above), so it reports copy number for the
+  exome targets, not the whole genome. On the same reads, `amplicon` calls
+  agree with whole-genome (`wgs`) CNVkit on 87% of target bins; most of the
+  rest are lower-amplitude changes that `amplicon` calls neutral (see
+  "CNVkit" under Validation). The filter itself changes no CNVkit result.
 - A template is kept if any of its records lies in the regions, including
   when the only in-region record is supplementary or secondary, as an exome
   library would contain the captured fragment. (`sequenceAlignAndTag` runs
@@ -148,18 +151,40 @@ two runs.
   B\*45:01/B\*82:02, C\*06:02 hom).
 - **HLA class II:** the consensus differs. WGS calls DQA1\*03:01/03:03 and
   DRB1\*04:03 hom; the exome calls DQA1\*03:03 hom and DRB1\*04:05 hom. The
-  region BED contains the whole MHC and all 525 HLA contigs, so the filter
-  kept every read aligned there and every unmapped read. A pair whose reads
-  both aligned elsewhere, for example to a paralog, was dropped; read counts
-  in the unfiltered and filtered BAMs were not compared. The capture exome
-  has more HLA evidence: OptiType used 1,748 reads in the exome normal against
-  449 in the WGS normal, and 10,006 exome reads map to HLA contigs against
-  4,888 in WGS. Treat class II calls from WGS at this depth with caution.
+  filter is not the cause: in the WGS normal, the unfiltered and filtered
+  alignments hold the same 906,744 records in the typers' extraction regions
+  (MHC plus the HLA and MHC alt contigs) and the same 4,104,743 unmapped
+  records, so the HLA typers received identical input. The difference comes
+  from the WGS data: the capture exome has more HLA evidence (OptiType used
+  1,748 reads in the exome normal against 449 in the WGS normal; 10,006 exome
+  reads map to HLA contigs against 4,888 in WGS), and the exome is from a
+  different HCC1395 culture. Treat class II calls from WGS at this depth with
+  caution.
 - **pVACseq MHC class I:** 17 of the exome's 20 `Pass`-tier candidates are
   also `Pass` in WGS, with the same peptide and allele. A further one is in
   the SEQC2 truth set and is called in WGS, but tiered `Subclonal`. The
   remaining two are absent from the SEQC2 truth set and from its all-caller
   superset.
+
+### CNVkit: filter and method
+
+Three CNVkit 0.9.9 runs on the same HCC1395 WGS tumor and normal reads (the
+aligner output before and after filtering, with the workflow's baits,
+reference and defaults), compared over 221,351 autosomal target bins:
+
+| Comparison | Isolates | Segment log2 correlation | Same loss/neutral/gain call | Opposite calls |
+|---|---|---|---|---|
+| `amplicon` on unfiltered vs filtered reads | the filter | 1.000 | 100% | 0 |
+| `wgs` vs `amplicon`, both on unfiltered reads | the CNVkit method | 0.950 | 87.2% | 95 bins (0.04%) |
+| `wgs` on unfiltered reads vs `wgs_mode`'s CNVkit | both | 0.950 | 87.2% | 95 bins (0.04%) |
+
+Calls use CNVkit's default thresholds (loss below −0.25, gain above 0.2).
+`amplicon` on the filtered reads gives bit-identical bin values to `amplicon`
+on the full genome. Against whole-genome CNVkit, `amplicon` calls neutral in
+15,171 bins that `wgs` calls loss and in 7,649 it calls gain, and it
+segments more coarsely (454 segments against 2,698). Whole-genome copy number
+in `wgs_mode` would need a CNV caller that reads the alignment before the
+filter.
 
 ### Filter checks
 
