@@ -17,6 +17,7 @@ import "tools/optitype_dna.wdl" as od
 import "tools/phlat.wdl" as ph
 import "tools/hlahd_dna.wdl" as hd
 import "tools/concordance.wdl" as c
+import "tools/wgs_regions_bed.wdl" as wrb
 
 #
 # These structs are needed only because MiniWDL, used by some of our
@@ -152,6 +153,9 @@ workflow immuno {
     Array[File] bqsr_known_sites_tbi
     File bait_intervals
     File target_intervals
+    # Whole-genome tumor/normal DNA: restrict alignments to the exome regions; see docs/wgs_mode.md
+    Boolean wgs_mode = false
+    Int wgs_region_padding = 250
     Int target_interval_padding = 100
     Array[LabelledFile] per_base_intervals
     Array[LabelledFile] per_target_intervals
@@ -357,6 +361,16 @@ workflow immuno {
     min_ffpm_level=min_ffpm_level
   }
 
+  if (wgs_mode) {
+    call wrb.wgsRegionsBed {
+      input:
+      interval_lists=[bait_intervals, target_intervals],
+      reference_dict=reference_dict,
+      padding=wgs_region_padding,
+      min_padding=target_interval_padding
+    }
+  }
+
   call se.somaticExome {
     input:
     reference=reference,
@@ -369,6 +383,9 @@ workflow immuno {
     reference_pac=reference_pac,
     reference_0123=reference_0123,
     tumor_sequence=tumor_sequence,
+    restrict_to_bed=wgsRegionsBed.regions_bed,
+    cnvkit_method=if wgs_mode then "amplicon" else "hybrid",
+    output_normal_bam=wgs_mode,
     tumor_name=tumor_name,
     normal_sequence=normal_sequence,
     normal_name=normal_name,
@@ -426,6 +443,14 @@ workflow immuno {
     max_var_mm_qualsum=max_var_mm_qualsum
   }
 
+  # wgs_mode: reuse somaticExome's normal alignment rather than aligning the genome twice
+  if (wgs_mode) {
+    File wgs_normal_bam = select_first([somaticExome.normal_bam])
+    File wgs_normal_bam_bai = select_first([somaticExome.normal_bam_bai])
+    File wgs_normal_mark_duplicates_metrics = somaticExome.normal_mark_duplicates_metrics
+    QCMetrics wgs_normal_qc_metrics = somaticExome.normal_qc_metrics
+  }
+
   call geht.germlineExomeHlaTyping as germlineExome {
     input:
     reference=reference,
@@ -438,6 +463,10 @@ workflow immuno {
     reference_pac=reference_pac,
     reference_0123=reference_0123,
     sequence=normal_sequence,
+    aligned_bam=wgs_normal_bam,
+    aligned_bam_bai=wgs_normal_bam_bai,
+    aligned_mark_duplicates_metrics=wgs_normal_mark_duplicates_metrics,
+    aligned_qc_metrics=wgs_normal_qc_metrics,
     bqsr_known_sites=bqsr_known_sites,
     bqsr_known_sites_tbi=bqsr_known_sites_tbi,
     bait_intervals=bait_intervals,

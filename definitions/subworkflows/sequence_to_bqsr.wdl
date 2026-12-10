@@ -27,6 +27,8 @@ workflow sequenceToBqsr {
     File reference_0123
 
     String final_name = "final"
+
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
   }
 
   scatter(seq_data in unaligned) {
@@ -40,7 +42,8 @@ workflow sequenceToBqsr {
       reference_ann=reference_ann,
       reference_bwt=reference_bwt,
       reference_pac=reference_pac,
-      reference_0123=reference_0123
+      reference_0123=reference_0123,
+      restrict_to_bed=restrict_to_bed
     }
   }
 

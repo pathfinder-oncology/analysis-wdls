@@ -34,6 +34,9 @@ workflow somaticExome {
     String normal_sample_name
     Array[SequenceData] normal_sequence
     TrimmingOptions? trimming
+    File? restrict_to_bed  # WGS mode, see docs/wgs_mode.md
+    String cnvkit_method = "hybrid"  # enum [hybrid, amplicon, wgs]
+    Boolean output_normal_bam = false  # immuno wgs_mode reuses it for germline calling
 
     Array[File] bqsr_known_sites
     Array[File] bqsr_known_sites_tbi
@@ -118,6 +121,7 @@ workflow somaticExome {
     reference_0123=reference_0123,
     unaligned=tumor_sequence,
     trimming=trimming,
+    restrict_to_bed=restrict_to_bed,
     bqsr_known_sites=bqsr_known_sites,
     bqsr_known_sites_tbi=bqsr_known_sites_tbi,
     final_name=tumor_name
@@ -154,6 +158,7 @@ workflow somaticExome {
     reference_0123=reference_0123,
     unaligned=normal_sequence,
     trimming=trimming,
+    restrict_to_bed=restrict_to_bed,
     bqsr_known_sites=bqsr_known_sites,
     bqsr_known_sites_tbi=bqsr_known_sites_tbi,
     final_name=normal_name
@@ -248,6 +253,7 @@ workflow somaticExome {
     normal_bam_bai=normalAlignment.final_bam_bai,
     reference_fasta=reference,
     bait_intervals=bait_intervals,
+    method=cnvkit_method,
     target_average_size=cnvkit_target_average_size
   }
 
@@ -290,12 +296,19 @@ workflow somaticExome {
     input: cram=normalBamToCram.cram
   }
 
+  if (output_normal_bam) {
+    File normal_final_bam = normalAlignment.final_bam
+    File normal_final_bam_bai = normalAlignment.final_bam_bai
+  }
+
   output {
     File tumor_cram = tumorIndexCram.indexed_cram
     File tumor_cram_crai = tumorIndexCram.indexed_cram_crai
     File tumor_mark_duplicates_metrics = tumorAlignment.mark_duplicates_metrics_file
     QCMetrics tumor_qc_metrics = tumorQc.metrics
 
+    File? normal_bam = normal_final_bam
+    File? normal_bam_bai = normal_final_bam_bai
     File normal_cram = normalIndexCram.indexed_cram
     File normal_cram_crai = normalIndexCram.indexed_cram_crai
     File normal_mark_duplicates_metrics = normalAlignment.mark_duplicates_metrics_file
