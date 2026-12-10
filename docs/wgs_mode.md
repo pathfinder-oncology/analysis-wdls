@@ -107,28 +107,35 @@ intervals (xGen Lockdown v1), references, pVACtools 6.0.5 settings and bundle
 (v1.5.1 with SSD disks and on-demand long tasks). Only the DNA assay and
 `wgs_mode` differ. Both ran on Cromwell 88 with GCP Batch, with call caching off.
 
-These numbers come from the first implementation, in which a separate task
-filtered the finished alignment with `samtools view -L` / `-N`. The in-pipe
-filter keeps the identical records (see the filter checks below); a rerun
-with it is pending.
+`wgs_mode` ran twice: with the in-pipe filter described above, and earlier
+with a first implementation in which a separate task filtered the finished
+alignment with `samtools view -L` / `-N`.
 
-| | Exome | WGS, `wgs_mode` |
-|---|---|---|
-| Wallclock | 42.4 h | 52.8 h |
-| vCPU-hours | 907 | 1,069 |
-| Billed cost | $52.23 | $56.07 |
-| Aligned BAM per sample, before and after filtering | n/a | 122 GB → 8.1 GB (tumor), 126 GB → 8.1 GB (normal) |
-| Separate filter task per sample (removed by the in-pipe filter) | n/a | 1.8–1.9 h |
-| `sequenceAlignAndTag`, task-hours summed over all calls | 2.0 | 11.7 |
-| `markDuplicatesAndSort` / BQSR, task-hours summed over all calls | 2.5 / 11.9 | 0.8 / 6.3 |
-| `germlineExome` span | 6.1 h | 2.7 h (reuses the somatic normal) |
-| `generateFdaMetrics` span | 8.5 h | 19.8 h |
+| | Exome | WGS, `wgs_mode` | WGS, first implementation |
+|---|---|---|---|
+| Wallclock | 42.4 h | 52.4 h | 52.8 h |
+| vCPU-hours | 907 | 1,024 | 1,069 |
+| Billed cost | $52.23 | $53.07 through 14:00 UTC, 6.5 h before the run ended | $56.07 |
+| `somaticExome` span | 9.5 h | 11.0 h | 13.0 h |
+| `sequenceAlignAndTag`, task-hours summed over all calls | 2.0 | 10.7 | 11.7 |
+| Separate filter task, task-hours | n/a | none | 3.5 |
+| Aligned BAM per sample before and after filtering | n/a | never written / 8.1 GB | 122–126 GB / 8.1 GB |
+| `markDuplicatesAndSort` / BQSR, task-hours summed over all calls | 2.5 / 11.9 | 0.8 / 6.3 | 0.8 / 6.3 |
+| `germlineExome` span | 6.1 h | 2.4 h | 2.7 h |
+| `generateFdaMetrics` span | 8.5 h | 19.8 h | 19.8 h |
 
-The critical path in both runs is the RNA branch (33 h), then the FDA
+The critical path in every run is the RNA branch (33 h), then the FDA
 metrics. The FDA unaligned-read statistics (`unalignedSeqFdaStats`, `fastqc`)
 read the complete input FASTQs, 154 GB for this WGS pair. They account for
-the whole wallclock difference. The added alignment work in `somaticExome`
-finishes about 20 h before the RNA branch.
+the whole wallclock difference from the exome. The added alignment work in
+`somaticExome` finishes about 20 h before the RNA branch.
+
+The two `wgs_mode` runs produced the same PASS somatic calls, HLA calls and
+pVACseq tiers. Their somatic VCFs differ in one record: a filtered
+(`MAPQ0;SOMATIC_LLR`) call in TBC1D3F, where one normal read pair with
+about 20 equal-best placements was aligned to a different copy. The pVACseq
+tables differ only in the third decimal of RNA expression, which comes from
+the unchanged RNA branch.
 
 Results against the SEQC2 v1.2.1 somatic truth set. The comparison is
 restricted to high-confidence regions within xGen targets ± 100 bp (69.3 Mb;
